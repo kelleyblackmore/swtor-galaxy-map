@@ -424,7 +424,7 @@
     </div>
 
     <div class="info-section">
-      <div class="info-section-label">Wookieepedia · Star Wars Lore</div>
+      <div class="info-section-label" id="wiki-section-label">Star Wars Lore</div>
       <div id="wiki-text" class="loading">Fetching from Wookieepedia…</div>
       <a id="wiki-link" target="_blank" rel="noopener noreferrer">Read more on Wookieepedia ↗</a>
     </div>
@@ -1095,18 +1095,52 @@ const wikiText  = document.getElementById('wiki-text');
 const wikiLink  = document.getElementById('wiki-link');
 const wikiCache = {};
 
+// Strip infobox/table junk from Wookieepedia parse HTML, return plain text
+function wookieepediaText(html) {
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  div.querySelectorAll('table, sup, .reference, .reflist, .navbox, .ambox, .toc, script, style, [class*="portable-infobox"], aside').forEach(el => el.remove());
+  return [...div.querySelectorAll('p')]
+    .map(p => p.textContent.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim())
+    .filter(t => t.length > 50)
+    .slice(0, 3)
+    .join(' ');
+}
+
 async function fetchWiki(slug) {
   if (wikiCache[slug] !== undefined) return wikiCache[slug];
+
+  // 1️⃣ Wikipedia REST API — excellent CORS, covers major SW planets
   try {
-    const url = `https://starwars.fandom.com/api.php?action=query&prop=extracts&exintro=true&titles=${encodeURIComponent(slug)}&format=json&origin=*&exchars=900`;
-    const resp = await fetch(url);
-    const data = await resp.json();
-    const page = Object.values(data.query.pages)[0];
-    if (page.missing) { wikiCache[slug] = null; return null; }
-    const txt  = (page.extract || '').replace(/<[^>]+>/g, '').replace(/\n+/g, ' ').trim();
-    wikiCache[slug] = { txt, title: page.title };
-    return wikiCache[slug];
-  } catch { wikiCache[slug] = null; return null; }
+    const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`);
+    if (r.ok) {
+      const d = await r.json();
+      const lore = ['star wars','planet','galaxy','sith','jedi','republic','empire','fictional'];
+      const ext  = (d.extract || '').toLowerCase();
+      if (d.extract && d.extract.length > 120 && lore.some(w => ext.includes(w))) {
+        wikiCache[slug] = { txt: d.extract, url: d.content_urls?.desktop?.page, source: 'Wikipedia' };
+        return wikiCache[slug];
+      }
+    }
+  } catch {}
+
+  // 2️⃣ Wookieepedia parse API — intro section HTML, stripped client-side
+  try {
+    const r = await fetch(`https://starwars.fandom.com/api.php?action=parse&page=${encodeURIComponent(slug)}&prop=text&section=0&format=json&origin=*`);
+    if (r.ok) {
+      const d = await r.json();
+      if (d.parse?.text?.['*']) {
+        const txt = wookieepediaText(d.parse.text['*']);
+        if (txt.length > 80) {
+          wikiCache[slug] = { txt, url: `https://starwars.fandom.com/wiki/${encodeURIComponent(slug)}`, source: 'Wookieepedia' };
+          return wikiCache[slug];
+        }
+      }
+    }
+  } catch {}
+
+  wikiCache[slug] = null;
+  return null;
 }
 
 function factionClass(f) {
@@ -1145,22 +1179,31 @@ function openPanel(p) {
     <span class="dg-key">Expansion</span>  <span class="dg-val">${p.dlc}</span>
   `;
 
-  wikiText.textContent = 'Fetching from Wookieepedia…';
-  wikiText.className   = 'loading';
-  wikiLink.style.display = 'none';
+  const wikiLabel = document.getElementById('wiki-section-label');
+  wikiLabel.textContent    = 'Star Wars Lore';
+  wikiText.textContent     = 'Fetching lore…';
+  wikiText.className       = 'loading';
+  wikiLink.style.display   = 'none';
 
   panel.classList.add('open');
   panel.scrollTop = 0;
 
   fetchWiki(p.wiki).then(data => {
     if (data && data.txt) {
-      wikiText.textContent = data.txt;
-      wikiText.className   = '';
-      wikiLink.href        = `https://starwars.fandom.com/wiki/${encodeURIComponent(p.wiki)}`;
+      wikiText.textContent   = data.txt;
+      wikiText.className     = '';
+      const src              = data.source || 'Wookieepedia';
+      wikiLabel.textContent  = `Star Wars Lore · via ${src}`;
+      wikiLink.textContent   = `Read more on ${src} ↗`;
+      wikiLink.href          = data.url || `https://starwars.fandom.com/wiki/${encodeURIComponent(p.wiki)}`;
       wikiLink.style.display = 'inline-block';
     } else {
-      wikiText.textContent = 'No Wookieepedia entry found for this location.';
-      wikiText.className   = '';
+      wikiText.textContent   = 'Lore unavailable — visit Wookieepedia directly.';
+      wikiText.className     = '';
+      wikiLabel.textContent  = 'Star Wars Lore';
+      wikiLink.textContent   = 'Open Wookieepedia ↗';
+      wikiLink.href          = `https://starwars.fandom.com/wiki/${encodeURIComponent(p.wiki)}`;
+      wikiLink.style.display = 'inline-block';
     }
   });
 }
