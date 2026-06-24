@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SWTOR Galaxy Map</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #00000a;
+      color: #c8c8d0;
+      font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      user-select: none;
+    }
+
+    #canvas-container { position: fixed; inset: 0; }
+    canvas { display: block; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+
+    /* ── LABELS ── */
+    #labels-container {
+      position: fixed; inset: 0;
+      pointer-events: none; z-index: 5;
+    }
+    .planet-label {
+      position: absolute;
+      font-size: 10px;
+      white-space: nowrap;
+      transform: translate(-50%, -100%);
+      text-shadow: 0 0 6px rgba(0,0,0,1), 0 0 3px rgba(0,0,0,1);
+      transition: opacity 0.2s;
+      pointer-events: none;
+      letter-spacing: 0.5px;
+    }
+
+    /* ── HEADER ── */
+    #header {
+      position: fixed; top: 0; left: 220px; right: 0;
+      padding: 14px 20px;
+      background: linear-gradient(to bottom, rgba(0,0,5,0.92) 60%, transparent);
+      display: flex; align-items: center; gap: 14px;
+      z-index: 20; pointer-events: auto;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+    }
+
+    #title {
+      font-size: 17px; font-weight: 700;
+      color: #e8c840;
+      text-shadow: 0 0 16px rgba(232,200,64,0.4);
+      letter-spacing: 3px; white-space: nowrap;
+    }
+
+    #search-wrap {
+      position: relative; flex: 0 0 220px;
+    }
+    #search-bar {
+      width: 100%;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 18px;
+      padding: 6px 14px 6px 32px;
+      color: #fff; font-size: 13px; outline: none;
+    }
+    #search-bar::placeholder { color: rgba(255,255,255,0.3); }
+    #search-bar:focus { border-color: rgba(232,200,64,0.4); }
+    #search-icon {
+      position: absolute; left: 10px; top: 50%;
+      transform: translateY(-50%);
+      font-size: 13px; opacity: 0.4; pointer-events: none;
+    }
+
+    #filters {
+      display: flex; gap: 6px; flex-wrap: wrap;
+    }
+    .filter-btn {
+      padding: 4px 11px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(0,0,0,0.4);
+      color: rgba(255,255,255,0.5); font-size: 11px;
+      cursor: pointer; transition: all 0.2s; white-space: nowrap;
+    }
+    .filter-btn:hover { color: #fff; border-color: rgba(255,255,255,0.4); }
+    .filter-btn.active { color: #fff; }
+    .filter-btn[data-f="All"].active           { border-color: #888; color: #ccc; }
+    .filter-btn[data-f="Republic"].active      { border-color: #4488ff; color: #6699ff; }
+    .filter-btn[data-f="Empire"].active        { border-color: #dd3311; color: #ee5533; }
+    .filter-btn[data-f="Hutt"].active          { border-color: #66aa00; color: #88cc22; }
+    .filter-btn[data-f="Neutral"].active       { border-color: #aaa; color: #ddd; }
+    .filter-btn[data-f="Zakuul"].active        { border-color: #ffcc44; color: #ffdd66; }
+    .filter-btn[data-f="Alliance"].active      { border-color: #44cc88; color: #66ddaa; }
+
+    /* ── SIDEBAR ── */
+    #sidebar {
+      position: fixed; left: 0; top: 0; bottom: 0; width: 220px;
+      background: rgba(2,4,12,0.94);
+      border-right: 1px solid rgba(255,255,255,0.07);
+      display: flex; flex-direction: column;
+      z-index: 20; pointer-events: auto;
+      backdrop-filter: blur(8px);
+    }
+    #sidebar-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+      flex-shrink: 0;
+    }
+    #sidebar-title {
+      font-size: 10px; text-transform: uppercase;
+      letter-spacing: 2px; color: rgba(255,255,255,0.3);
+    }
+    #planet-count {
+      font-size: 20px; font-weight: 700;
+      color: #e8c840; line-height: 1;
+    }
+    #planet-count span { font-size: 11px; color: rgba(255,255,255,0.3); font-weight: 400; }
+
+    #planet-list {
+      overflow-y: auto; flex: 1; padding: 6px 0;
+    }
+    #planet-list::-webkit-scrollbar { width: 3px; }
+    #planet-list::-webkit-scrollbar-track { background: transparent; }
+    #planet-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
+
+    .sidebar-group { margin-bottom: 4px; }
+    .sidebar-region-header {
+      padding: 8px 16px 3px;
+      font-size: 9px; text-transform: uppercase;
+      letter-spacing: 1.5px; color: rgba(255,255,255,0.25);
+    }
+    .planet-list-item {
+      display: flex; align-items: center; gap: 9px;
+      padding: 7px 16px; cursor: pointer;
+      transition: background 0.15s; font-size: 12px;
+    }
+    .planet-list-item:hover { background: rgba(255,255,255,0.05); }
+    .planet-list-item.selected { background: rgba(255,255,255,0.09); }
+    .planet-list-item.filtered { opacity: 0.2; pointer-events: none; }
+    .pli-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+    }
+    .pli-name { color: rgba(255,255,255,0.82); flex: 1; }
+    .pli-faction {
+      font-size: 9px; color: rgba(255,255,255,0.25);
+      text-transform: uppercase; letter-spacing: 0.5px;
+    }
+
+    /* ── TOOLTIP ── */
+    #tooltip {
+      position: fixed;
+      padding: 7px 12px;
+      background: rgba(2,6,18,0.92);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 6px;
+      font-size: 13px; font-weight: 600;
+      color: #fff;
+      pointer-events: none;
+      opacity: 0; transition: opacity 0.12s;
+      white-space: nowrap;
+      z-index: 30;
+    }
+    #tooltip.show { opacity: 1; }
+    #tooltip-sub {
+      font-size: 10px; font-weight: 400;
+      color: rgba(255,255,255,0.45); margin-top: 2px;
+    }
+
+    /* ── INFO PANEL ── */
+    #info-panel {
+      position: fixed; right: 0; top: 0; bottom: 0;
+      width: 360px;
+      background: rgba(2,5,16,0.97);
+      border-left: 1px solid rgba(255,255,255,0.08);
+      transform: translateX(100%);
+      transition: transform 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+      overflow-y: auto; z-index: 25;
+      pointer-events: auto;
+      backdrop-filter: blur(12px);
+    }
+    #info-panel.open { transform: translateX(0); }
+    #info-panel::-webkit-scrollbar { width: 3px; }
+    #info-panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+
+    #panel-planet-visual {
+      width: 100%; height: 180px;
+      position: relative; overflow: hidden;
+      flex-shrink: 0;
+    }
+    #panel-glow-bg {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #panel-sphere {
+      width: 120px; height: 120px; border-radius: 50%;
+      position: relative; flex-shrink: 0;
+      box-shadow: 0 0 40px 8px var(--planet-glow, #4488ff),
+                  0 0 80px 20px rgba(0,0,0,0.5);
+    }
+    #panel-sphere::after {
+      content: '';
+      position: absolute; inset: 0; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, rgba(255,255,255,0.25), transparent 65%);
+    }
+    .panel-stars {
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.7) 100%);
+    }
+
+    #close-btn {
+      position: absolute; top: 12px; right: 12px;
+      width: 28px; height: 28px; border-radius: 50%;
+      background: rgba(255,255,255,0.1); border: none;
+      color: rgba(255,255,255,0.7); font-size: 14px;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: background 0.2s; z-index: 2;
+    }
+    #close-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+
+    #panel-content { padding: 16px 22px 60px; }
+
+    #panel-name {
+      font-size: 26px; font-weight: 700; color: #fff;
+      line-height: 1.1; margin-bottom: 6px;
+    }
+    #panel-meta {
+      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;
+    }
+    .panel-tag {
+      padding: 3px 9px; border-radius: 10px;
+      font-size: 10px; font-weight: 600; letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+    .tag-republic  { background: rgba(68,136,255,0.18); color: #6699ff; border: 1px solid rgba(68,136,255,0.35); }
+    .tag-empire    { background: rgba(220,50,20,0.18);  color: #ee6644; border: 1px solid rgba(220,50,20,0.35); }
+    .tag-hutt      { background: rgba(100,170,0,0.18);  color: #88cc22; border: 1px solid rgba(100,170,0,0.35); }
+    .tag-neutral   { background: rgba(160,160,160,0.12);color: #bbb;    border: 1px solid rgba(160,160,160,0.25); }
+    .tag-zakuul    { background: rgba(255,200,60,0.18); color: #ffdd66; border: 1px solid rgba(255,200,60,0.35); }
+    .tag-alliance  { background: rgba(60,200,130,0.18); color: #55ddaa; border: 1px solid rgba(60,200,130,0.35); }
+    .tag-region    { background: rgba(255,255,255,0.06);color: rgba(255,255,255,0.45); border: 1px solid rgba(255,255,255,0.1); }
+    .tag-expansion { background: rgba(255,255,255,0.04);color: rgba(255,255,255,0.3); border: 1px solid rgba(255,255,255,0.08); }
+
+    .info-section { margin-bottom: 20px; }
+    .info-section-label {
+      font-size: 9px; text-transform: uppercase; letter-spacing: 2px;
+      color: rgba(255,255,255,0.3); margin-bottom: 7px;
+      border-bottom: 1px solid rgba(255,255,255,0.06); padding-bottom: 5px;
+    }
+    .info-text {
+      font-size: 13px; line-height: 1.65; color: rgba(255,255,255,0.75);
+    }
+
+    .detail-grid {
+      display: grid; grid-template-columns: auto 1fr;
+      gap: 5px 14px; font-size: 12px;
+    }
+    .dg-key { color: rgba(255,255,255,0.35); white-space: nowrap; }
+    .dg-val { color: rgba(255,255,255,0.78); }
+
+    #wiki-text {
+      font-size: 12px; line-height: 1.7;
+      color: rgba(255,255,255,0.65);
+      min-height: 40px;
+    }
+    #wiki-text.loading {
+      color: rgba(255,255,255,0.25);
+      font-style: italic;
+    }
+    #wiki-link {
+      display: none; margin-top: 10px;
+      padding: 6px 12px; border-radius: 6px;
+      background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14);
+      color: #88ccff; text-decoration: none; font-size: 12px;
+      transition: all 0.2s; cursor: pointer;
+    }
+    #wiki-link:hover { background: rgba(255,255,255,0.12); color: #aaddff; }
+
+    /* ── LEGEND ── */
+    #legend {
+      position: fixed; bottom: 20px; left: 230px;
+      background: rgba(2,5,14,0.85);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px; padding: 10px 14px;
+      pointer-events: none; z-index: 15;
+      backdrop-filter: blur(6px);
+    }
+    #legend h4 { font-size: 9px; text-transform: uppercase; letter-spacing: 2px; color: rgba(255,255,255,0.25); margin-bottom: 7px; }
+    .leg-item { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: 11px; color: rgba(255,255,255,0.55); }
+    .leg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+    /* ── CONTROLS HINT ── */
+    #controls-hint {
+      position: fixed; bottom: 20px; right: 20px;
+      font-size: 11px; color: rgba(255,255,255,0.2);
+      text-align: right; pointer-events: none; line-height: 1.7;
+      z-index: 15;
+    }
+
+    /* ── LOADING ── */
+    #loading {
+      position: fixed; inset: 0;
+      background: #00000a;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 100; transition: opacity 0.6s;
+    }
+    #loading.fade-out { opacity: 0; pointer-events: none; }
+    #loading-title {
+      font-size: 36px; font-weight: 800; letter-spacing: 8px;
+      color: #e8c840;
+      text-shadow: 0 0 30px rgba(232,200,64,0.5), 0 0 60px rgba(232,200,64,0.2);
+      margin-bottom: 6px;
+      animation: breathe 2s ease-in-out infinite;
+    }
+    #loading-sub { font-size: 13px; color: rgba(255,255,255,0.3); letter-spacing: 2px; }
+    #loading-bar-wrap {
+      margin-top: 24px; width: 200px; height: 2px;
+      background: rgba(255,255,255,0.08); border-radius: 1px; overflow: hidden;
+    }
+    #loading-bar {
+      height: 100%; width: 0%;
+      background: linear-gradient(to right, #e8c840, #ffeeaa);
+      transition: width 0.3s ease;
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 0.7; }
+      50% { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Loading -->
+<div id="loading">
+  <div id="loading-title">SWTOR</div>
+  <div id="loading-sub">GALAXY MAP</div>
+  <div id="loading-bar-wrap"><div id="loading-bar"></div></div>
+</div>
+
+<!-- 3D canvas -->
+<div id="canvas-container">
+  <canvas id="gc"></canvas>
+</div>
+
+<!-- Planet labels -->
+<div id="labels-container"></div>
+
+<!-- Tooltip -->
+<div id="tooltip">
+  <div id="tooltip-name"></div>
+  <div id="tooltip-sub"></div>
+</div>
+
+<!-- Sidebar -->
+<div id="sidebar">
+  <div id="sidebar-header">
+    <div id="sidebar-title">Planets</div>
+    <div id="planet-count">0 <span>worlds</span></div>
+  </div>
+  <div id="planet-list"></div>
+</div>
+
+<!-- Header -->
+<div id="header">
+  <div id="title">GALAXY MAP</div>
+  <div id="search-wrap">
+    <span id="search-icon">⌕</span>
+    <input id="search-bar" type="text" placeholder="Search planets…" autocomplete="off" spellcheck="false">
+  </div>
+  <div id="filters">
+    <button class="filter-btn active" data-f="All">All</button>
+    <button class="filter-btn" data-f="Republic">Republic</button>
+    <button class="filter-btn" data-f="Empire">Empire</button>
+    <button class="filter-btn" data-f="Hutt">Hutt Space</button>
+    <button class="filter-btn" data-f="Zakuul">Eternal Empire</button>
+    <button class="filter-btn" data-f="Alliance">Alliance</button>
+    <button class="filter-btn" data-f="Neutral">Neutral</button>
+  </div>
+</div>
+
+<!-- Legend -->
+<div id="legend">
+  <h4>Factions</h4>
+  <div class="leg-item"><div class="leg-dot" style="background:#4488ff"></div>Galactic Republic</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#dd3311"></div>Sith Empire</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#66aa00"></div>Hutt Cartel</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#ffcc44"></div>Eternal Empire</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#44cc88"></div>Alliance</div>
+  <div class="leg-item"><div class="leg-dot" style="background:#888"></div>Neutral</div>
+</div>
+
+<!-- Controls hint -->
+<div id="controls-hint">
+  Drag · Rotate &nbsp;|&nbsp; Scroll · Zoom<br>
+  Click planet · Details &nbsp;|&nbsp; Dbl-click · Focus
+</div>
+
+<!-- Info Panel -->
+<div id="info-panel">
+  <div id="panel-planet-visual">
+    <div class="panel-stars"></div>
+    <div id="panel-glow-bg">
+      <div id="panel-sphere"></div>
+    </div>
+    <button id="close-btn">✕</button>
+  </div>
+  <div id="panel-content">
+    <div id="panel-name"></div>
+    <div id="panel-meta"></div>
+
+    <div class="info-section">
+      <div class="info-section-label">Overview</div>
+      <div class="info-text" id="panel-description"></div>
+    </div>
+
+    <div class="info-section">
+      <div class="info-section-label">In-Game Role</div>
+      <div class="info-text" id="panel-ingame"></div>
+    </div>
+
+    <div class="info-section">
+      <div class="info-section-label">World Details</div>
+      <div class="detail-grid" id="panel-details"></div>
+    </div>
+
+    <div class="info-section">
+      <div class="info-section-label">Wookieepedia · Star Wars Lore</div>
+      <div id="wiki-text" class="loading">Fetching from Wookieepedia…</div>
+      <a id="wiki-link" target="_blank" rel="noopener noreferrer">Read more on Wookieepedia ↗</a>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════════
+// PLANET DATA  (x,z = galactic plane  y = elevation)
+// ═══════════════════════════════════════════════════════════════════
+const PLANETS = [
+  // ── DEEP CORE ──
+  {
+    name:"Tython", wiki:"Tython", region:"Deep Core", faction:"Republic",
+    color:"#33aaff", glow:"#0066ee",
+    x:3, y:0.5, z:-5, size:1.3,
+    desc:"The ancient birthplace of the Je'daii Order and later the Jedi Order. A Force-saturated world of great spiritual significance, rediscovered by the Republic.",
+    ingame:"Republic starting world for Jedi Consulars and Jedi Knights (levels 1–10). Home of the rebuilt Jedi Temple on Tython.",
+    climate:"Temperate", terrain:"Forests, rivers, mountains, ruins",
+    pop:"Jedi Order, wildlife", dlc:"Base Game"
+  },
+  // ── CORE WORLDS ──
+  {
+    name:"Coruscant", wiki:"Coruscant", region:"Core Worlds", faction:"Republic",
+    color:"#4488ff", glow:"#2255dd",
+    x:0, y:0, z:0, size:2.1,
+    desc:"The eternal capital of the Republic — an ecumenopolis spanning the entire planet surface. The seat of the Galactic Senate, the Supreme Chancellor, and the Jedi Council.",
+    ingame:"Main Republic capital hub (levels 10–16). Features the Senate Tower, Black Sun territory, Justicar territory, and multiple flashpoints.",
+    climate:"Temperate (regulated)", terrain:"City-world (ecumenopolis)",
+    pop:"~1 trillion", dlc:"Base Game"
+  },
+  {
+    name:"Alderaan", wiki:"Alderaan", region:"Core Worlds", faction:"Republic",
+    color:"#88ccff", glow:"#5599cc",
+    x:-12, y:0.5, z:-6, size:1.3,
+    desc:"A breathtaking world of sweeping mountains, green valleys, and noble houses steeped in millennia of culture. Currently embroiled in a bitter civil war between royal houses.",
+    ingame:"Mid-level planet (levels 28–32). Features Houses Organa, Thul, Alde, Baliss, and the Killik insectoids in the White Maw region.",
+    climate:"Temperate", terrain:"Mountains, plains, cities",
+    pop:"~2 billion", dlc:"Base Game"
+  },
+  {
+    name:"Corellia", wiki:"Corellia", region:"Core Worlds", faction:"Republic",
+    color:"#44cc88", glow:"#22aa66",
+    x:-8, y:-1, z:9, size:1.4,
+    desc:"Birthplace of legendary spacers, smugglers, and pilots. An industrial powerhouse famed for the Corellian Engineering Corporation and its CorSec police force, now a war zone.",
+    ingame:"Endgame planet (levels 47–50). Multiple districts including Coronet City, Government District, and the Labour Valley — climax of the base-game class stories.",
+    climate:"Temperate", terrain:"Urban, forests, shipyards",
+    pop:"~3 billion", dlc:"Base Game"
+  },
+  // ── MID RIM ──
+  {
+    name:"Ord Mantell", wiki:"Ord_Mantell", region:"Mid Rim", faction:"Republic",
+    color:"#99bb44", glow:"#778833",
+    x:-20, y:0, z:6, size:1.1,
+    desc:"A strategically placed world racked by a brutal separatist insurgency backed by criminal syndicates. The Republic military struggles to maintain order across its tropical islands.",
+    ingame:"Republic starting world for Troopers and Smugglers (levels 1–10). Features Avilatan, Fort Garnik, and Separatist strongholds.",
+    climate:"Tropical", terrain:"Islands, savannas, cliffs",
+    pop:"~1 billion", dlc:"Base Game"
+  },
+  {
+    name:"Manaan", wiki:"Manaan", region:"Inner Rim", faction:"Neutral",
+    color:"#2255cc", glow:"#1133aa",
+    x:-5, y:0.3, z:-18, size:1.1,
+    desc:"An ocean world homeworld of the reclusive Selkath species. Famous across the galaxy as the sole source of Kolto, the potent healing agent that predates bacta.",
+    ingame:"Introduced as a Flashpoint in update 2.9, then as a full Daily Area. Returned as a major planet hub in Legacy of the Sith.",
+    climate:"Oceanic", terrain:"Ocean, underwater cities",
+    pop:"~400 million Selkath", dlc:"Galactic Strongholds / Legacy of the Sith"
+  },
+  {
+    name:"Dantooine", wiki:"Dantooine", region:"Outer Rim", faction:"Republic",
+    color:"#88bb44", glow:"#669933",
+    x:-27, y:0, z:-27, size:1.1,
+    desc:"A tranquil agricultural world of rolling plains and ancient Jedi ruins. Settlers have farmed its rich soil for generations, far from the galactic conflicts at the Core.",
+    ingame:"Featured in Crisis on Umbara and as a Daily Area in Jedi Under Siege and Legacy of the Sith.",
+    climate:"Temperate", terrain:"Plains, forests, Jedi ruins",
+    pop:"Low (agricultural)", dlc:"War for Iokath / Legacy of the Sith"
+  },
+  // ── HUTT SPACE ──
+  {
+    name:"Hutta", wiki:"Nal_Hutta", region:"Hutt Space", faction:"Hutt",
+    color:"#66aa00", glow:"#448800",
+    x:9, y:1, z:-35, size:1.2,
+    desc:"Nal Hutta — 'Glorious Jewel' in Huttese — is the grimy, polluted homeworld of the Hutt species. Ruled by competing Hutt kajidics with no pretence of Republic or Imperial law.",
+    ingame:"Empire starting world for Bounty Hunters and Imperial Agents (levels 1–10). Features Jiguuna, the Evocii, and Hutt clan politics.",
+    climate:"Humid, toxic", terrain:"Bogs, swamps, industrial cities",
+    pop:"~7 billion", dlc:"Base Game"
+  },
+  {
+    name:"Nar Shaddaa", wiki:"Nar_Shaddaa", region:"Hutt Space", faction:"Hutt",
+    color:"#bb8800", glow:"#997700",
+    x:9, y:2.5, z:-33, size:1.2,
+    desc:"The Smuggler's Moon orbiting Nal Hutta. A sprawling city-moon dripping with neon, crime, and opportunity — the galaxy's greatest den of scum for any who have credits to spend.",
+    ingame:"Mid-level planet (levels 20–24) for both factions. Features the Promenade, Network Access, the Red Light Sector, and the Star Cluster Casino.",
+    climate:"Artificial", terrain:"City-moon",
+    pop:"~85 billion", dlc:"Base Game"
+  },
+  {
+    name:"Quesh", wiki:"Quesh", region:"Hutt Space", faction:"Republic",
+    color:"#aaaa00", glow:"#888800",
+    x:14, y:0, z:-29, size:0.9,
+    desc:"A highly toxic world with an atmosphere poisonous to most species. Its value lies entirely in the rare chemical compounds seeping from its soil — adrenal precursors worth fortunes.",
+    ingame:"Brief bridge planet (levels 36–37) for both factions. Small world with Republic outpost, Hutt allies, and Imperial invasion forces.",
+    climate:"Toxic, corrosive", terrain:"Chemical swamps, mining platforms",
+    pop:"Small (mining crews)", dlc:"Base Game"
+  },
+  {
+    name:"Makeb", wiki:"Makeb", region:"Hutt Space", faction:"Hutt",
+    color:"#cc8800", glow:"#aa6600",
+    x:17, y:2, z:-37, size:1.1,
+    desc:"A paradise resort world floating above a core rich in Isotope-5, a revolutionary fuel source being mined by the Hutt Cartel. The extraction is slowly tearing the planet apart.",
+    ingame:"First expansion planet (levels 50–55, Rise of the Hutt Cartel). Massive floating mesa environment with unique verticality.",
+    climate:"Tropical (deteriorating)", terrain:"Mesas, floating islands, caverns",
+    pop:"~400 million", dlc:"Rise of the Hutt Cartel"
+  },
+  // ── OUTER RIM ──
+  {
+    name:"Korriban", wiki:"Korriban", region:"Outer Rim", faction:"Empire",
+    color:"#cc2200", glow:"#aa1100",
+    x:16, y:-2, z:-20, size:1.3,
+    desc:"The ancient ancestral homeworld and burial ground of the Sith species and the Dark Lords of the Sith. A barren blood-red world soaked in millennia of dark side power.",
+    ingame:"Empire starting world for Sith Warriors and Sith Inquisitors (levels 1–10). Houses the Sith Academy in the Valley of the Dark Lords.",
+    climate:"Arid, harsh", terrain:"Desert, canyons, Sith tombs",
+    pop:"Sith Academy only", dlc:"Base Game"
+  },
+  {
+    name:"Dromund Kaas", wiki:"Dromund_Kaas", region:"Sith Space", faction:"Empire",
+    color:"#aa2244", glow:"#881122",
+    x:27, y:2, z:21, size:1.7,
+    desc:"The hidden capital of the reconstituted Sith Empire, cloaked in perpetual lightning storms generated by centuries of dark side ritual. Seat of the Emperor's will and the Dark Council.",
+    ingame:"Main Empire capital hub (levels 10–16). Features Kaas City, the Dark Temple, and Revanite conspiracies.",
+    climate:"Stormy, dark", terrain:"Jungle, urban, ruins",
+    pop:"~7 billion", dlc:"Base Game"
+  },
+  {
+    name:"Balmorra", wiki:"Balmorra", region:"Outer Rim", faction:"Empire",
+    color:"#aa6622", glow:"#884400",
+    x:-14, y:1, z:-9, size:1.1,
+    desc:"An industrial powerhouse renowned for its droid and weapons manufacturing. The planet has been under Imperial occupation for decades while a tenacious resistance refuses to surrender.",
+    ingame:"Republic: levels 32–36 (as liberators). Empire: levels 16–20 (as occupiers). Features Sobrik, Bugtown, and Colicoid factories.",
+    climate:"Temperate", terrain:"Industrial wastes, ruined cities, factories",
+    pop:"~500 million", dlc:"Base Game"
+  },
+  {
+    name:"Taris", wiki:"Taris", region:"Outer Rim", faction:"Republic",
+    color:"#664422", glow:"#443311",
+    x:-24, y:3, z:3, size:1.1,
+    desc:"Three hundred years ago, Taris was a gleaming city-world to rival Coruscant. Darth Malak's orbital bombardment reduced it to ruins. Now the Republic attempts a hopeful reconstruction.",
+    ingame:"Republic planet (levels 16–20). Features rakghoul-infested ruins, the colonist settlement of Olaris, and the Promised Land mystery.",
+    climate:"Recovering", terrain:"Ruins, swamps, jungles growing through wreckage",
+    pop:"Small (Republic colonists)", dlc:"Base Game"
+  },
+  {
+    name:"Tatooine", wiki:"Tatooine", region:"Outer Rim", faction:"Neutral",
+    color:"#ffaa44", glow:"#dd8822",
+    x:-19, y:-1, z:-37, size:1.2,
+    desc:"Twin suns beat down on this harsh desert world with merciless heat. Owned by the Hutt cartels and ignored by both Republic and Empire, it's the perfect place to disappear — or to find trouble.",
+    ingame:"Mid-level planet (levels 24–28) for both factions. Features Anchorhead (Republic) and Mos Ila (Empire), the Jundland Wastes, and Krayt Dragon lairs.",
+    climate:"Arid, extreme heat", terrain:"Sand seas, canyons, mesas",
+    pop:"~200,000", dlc:"Base Game"
+  },
+  {
+    name:"Hoth", wiki:"Hoth", region:"Outer Rim", faction:"Neutral",
+    color:"#bbeeff", glow:"#88ccdd",
+    x:-32, y:-2, z:16, size:1.2,
+    desc:"A remote ice world of brutal blizzards and subzero temperatures. A massive starship graveyard from an ancient battle has drawn both factions here — and Wampa packs claim the frozen wastes.",
+    ingame:"Mid-level planet (levels 37–41) for both factions. Features the Star of Coruscant wreckage, Talz tribes, and major world-boss spawns.",
+    climate:"Frozen, hostile", terrain:"Ice plains, glaciers, crashed starships",
+    pop:"Negligible", dlc:"Base Game"
+  },
+  {
+    name:"Belsavis", wiki:"Belsavis", region:"Outer Rim", faction:"Republic",
+    color:"#446644", glow:"#224422",
+    x:-37, y:1, z:-14, size:1.1,
+    desc:"A world of volcanic rifts cutting through frozen tundra. The Republic built its most secure prison here, unknowingly on top of an ancient Rakata prison that held horrors from the galaxy's past.",
+    ingame:"Mid-level planet (levels 41–44) for both factions. A prison riot storyline with Rakata ruins, rakghouls, and imprisoned Dread Masters.",
+    climate:"Volcanic/Frozen", terrain:"Volcanic rifts, ice fields",
+    pop:"Prison population", dlc:"Base Game"
+  },
+  {
+    name:"Voss", wiki:"Voss_(planet)", region:"Outer Rim", faction:"Neutral",
+    color:"#aa44cc", glow:"#8822aa",
+    x:6, y:-1, z:-42, size:1.1,
+    desc:"A world of mysterious beauty home to the enigmatic Voss species, whose mystics hold powerful prophetic visions regarded as absolute truth. Both factions desperately seek their alliance.",
+    ingame:"Mid-level planet (levels 44–47) for both factions. Features the Shrine of Healing, the Gormak wilderness, and unique Voss Mystic questlines.",
+    climate:"Temperate", terrain:"Highlands, forests, ancient stone structures",
+    pop:"Voss and Gormak species", dlc:"Base Game"
+  },
+  {
+    name:"Ilum", wiki:"Ilum", region:"Outer Rim", faction:"Neutral",
+    color:"#44cccc", glow:"#22aaaa",
+    x:-43, y:0, z:26, size:1.1,
+    desc:"A remote ice world sacred to the Jedi as the source of Adegan crystals used in lightsabers. Its discovery by the Empire has turned a holy site into a battleground with planetary consequences.",
+    ingame:"Endgame open-world PvP planet and daily hub. Features the Western Ice Shelf, Gree Enclave, and acts as gateway to the False Emperor and Explosive Conflict.",
+    climate:"Frozen", terrain:"Ice caverns, crystal formations",
+    pop:"Minimal (Jedi outpost, Imperial forces)", dlc:"Base Game"
+  },
+  {
+    name:"CZ-198", wiki:"CZ-198", region:"Outer Rim", faction:"Neutral",
+    color:"#668888", glow:"#446666",
+    x:-29, y:1, z:-21, size:0.7,
+    desc:"A small moon serving as Czerka Corporation's classified research-and-manufacturing installation. A catastrophic accident has created a desperate scramble to contain the consequences.",
+    ingame:"Level-55 Daily Area added in Game Update 2.3 (Titans of Industry). Home of the Czerka Core Meltdown and Secret of the Enclave Flashpoints.",
+    climate:"Artificial", terrain:"Industrial facility, lunar surface",
+    pop:"Czerka employees", dlc:"Galactic Strongholds"
+  },
+  {
+    name:"Oricon", wiki:"Oricon", region:"Outer Rim", faction:"Neutral",
+    color:"#333355", glow:"#222244",
+    x:22, y:-2, z:-44, size:0.8,
+    desc:"A blasted, lifeless moon that became the stronghold of the Dread Masters — six tortured Sith lords whose mastery of fear-based dark side power made them a threat to the entire galaxy.",
+    ingame:"Level-55 Daily Area and Operation hub (Game Update 2.4). Entry point to the Dread Palace and Dread Fortress Operations.",
+    climate:"Barren", terrain:"Rocky wastelands, dark temples",
+    pop:"Dread Guard (mostly dead)", dlc:"Dread War"
+  },
+  {
+    name:"Rishi", wiki:"Rishi", region:"Outer Rim", faction:"Neutral",
+    color:"#cc8844", glow:"#aa6622",
+    x:37, y:1, z:-39, size:1.1,
+    desc:"A remote tropical island world at the edge of Wild Space — a lawless pirate haven used as a waystation for those venturing into unknown territory. The native Rishii are wary of outsiders.",
+    ingame:"Level 55+ planet (Shadow of Revan). Gateway to confronting the Order of Revan and the beginning of the Emperor conflict resolution.",
+    climate:"Tropical", terrain:"Jungle islands, pirate fortresses, beaches",
+    pop:"Various pirate gangs, Rishii natives", dlc:"Shadow of Revan"
+  },
+  {
+    name:"Yavin 4", wiki:"Yavin_4", region:"Outer Rim", faction:"Neutral",
+    color:"#44aa44", glow:"#228822",
+    x:28, y:2, z:-34, size:1.2,
+    desc:"A lush jungle moon orbiting the massive gas giant Yavin. The Sith Lord Naga Sadow built great temples here ages ago, and the dark power of those structures still resonates through the Force.",
+    ingame:"Level 55+ planet (Shadow of Revan). Site of Revan's final confrontation. Became a major Weekly Daily Area with Gree Events.",
+    climate:"Tropical", terrain:"Dense jungle, ancient Massassi temples",
+    pop:"Massassi (extinct), Republic/Empire forces", dlc:"Shadow of Revan"
+  },
+  {
+    name:"Ziost", wiki:"Ziost", region:"Sith Space", faction:"Empire",
+    color:"#880022", glow:"#660011",
+    x:32, y:-1, z:26, size:1.0,
+    desc:"Once the proud capital of the ancient Sith Empire, Ziost was a world of grand military academies and dark side power. It has now been utterly scoured of all life in a catastrophic event.",
+    ingame:"Level-60 Daily Area and story conclusion (Game Update 3.2). Provides the final chapter of Shadow of Revan before Knights of the Fallen Empire.",
+    climate:"Cold, dead", terrain:"Frozen ruined cities",
+    pop:"None (all life destroyed)", dlc:"Shadow of Revan"
+  },
+  {
+    name:"Zakuul", wiki:"Zakuul", region:"Wild Space", faction:"Zakuul",
+    color:"#ffcc44", glow:"#ddaa22",
+    x:57, y:3, z:11, size:1.6,
+    desc:"Capital of the Eternal Empire, a civilization in Wild Space that has never known the Jedi or Sith until now. A dazzling ecumenopolis of towering spires ruled by the immortal Emperor Valkorion.",
+    ingame:"Level 65+ (Knights of the Fallen Empire). Features the Spire, the Old World, the Swamp, and the Eternal Throne.",
+    climate:"Temperate (city-regulated)", terrain:"Ecumenopolis, ancient Old World ruins, swamps",
+    pop:"Trillions of Zakuulans", dlc:"Knights of the Fallen Empire"
+  },
+  {
+    name:"Odessen", wiki:"Odessen", region:"Wild Space", faction:"Alliance",
+    color:"#44cc88", glow:"#22aa66",
+    x:52, y:-1, z:6, size:1.1,
+    desc:"A remote wilderness world perfectly balanced in the Force — neither light nor dark side holds sway here. This balance has made it an ideal hidden base for the Alliance fighting the Eternal Empire.",
+    ingame:"Alliance headquarters from KotFE Chapter IX onwards. Hub world with crafting, companions, Command Center, and Operations staging.",
+    climate:"Temperate", terrain:"Forests, rocky cliffs, caverns",
+    pop:"Alliance military forces", dlc:"Knights of the Fallen Empire"
+  },
+  {
+    name:"Iokath", wiki:"Iokath", region:"Wild Space", faction:"Neutral",
+    color:"#aaaacc", glow:"#8888aa",
+    x:62, y:2, z:16, size:1.0,
+    desc:"A world-machine of incomprehensible scale built by an extinct advanced civilization. Iokath houses universe-destroying superweapons and the remnants of their automated caretaker droids.",
+    ingame:"Level-70 planet (KotET Chapter IX, then Story of Iokath Daily Area). Features the GEMINI droids, SCORPIO's origins, and the Iokath Superweapon.",
+    climate:"Artificial (no atmosphere zones)", terrain:"Metal world-machine, internal environments",
+    pop:"Iokath caretaker droids", dlc:"Knights of the Eternal Throne"
+  },
+  {
+    name:"Nathema", wiki:"Nathema", region:"Wild Space", faction:"Neutral",
+    color:"#222222", glow:"#111111",
+    x:49, y:-2, z:20, size:0.9,
+    desc:"A dead world utterly stripped of all life, air, and the Force itself. Emperor Vitiate performed a ritual here that consumed every living thing on the planet to grant himself immortality.",
+    ingame:"Featured in KotET and as the Nathema Conspiracy Flashpoint. The complete absence of the Force makes it profoundly disturbing to Force-users.",
+    climate:"Dead (no atmosphere)", terrain:"Barren, lifeless wasteland",
+    pop:"None (all life destroyed by Vitiate)", dlc:"Knights of the Eternal Throne"
+  },
+  {
+    name:"Ossus", wiki:"Ossus", region:"Outer Rim", faction:"Republic",
+    color:"#44aa88", glow:"#228866",
+    x:42, y:0, z:-24, size:1.1,
+    desc:"Once home to the greatest Jedi library in the galaxy, Ossus was destroyed in the Great Sith War. Now largely healed, a new Jedi Praxeum rises from the ruins — under Imperial threat.",
+    ingame:"Level-70 planet (Jedi Under Siege, Game Update 5.10). Republic vs Empire conflict over the new Jedi Academy.",
+    climate:"Recovering", terrain:"Plains, ancient ruins, new settlements",
+    pop:"Jedi Praxeum students, colonists", dlc:"Jedi Under Siege"
+  },
+  {
+    name:"Onderon", wiki:"Onderon", region:"Outer Rim", faction:"Republic",
+    color:"#886633", glow:"#664411",
+    x:20, y:-1, z:-47, size:1.1,
+    desc:"A jungle world with a rich history of conflict between the walled city of Iziz and the dangerous beast riders of the wilderness. Powerful Sith have sought to control it across many eras.",
+    ingame:"Level-70 planet (Onslaught, Game Update 6.0). Opening world of the Onslaught expansion with the Onderon Civil War storyline.",
+    climate:"Tropical", terrain:"Dense jungle, walled city of Iziz, ruins",
+    pop:"~500 million", dlc:"Onslaught"
+  },
+  {
+    name:"Mek-Sha", wiki:"Mek-Sha", region:"Outer Rim", faction:"Neutral",
+    color:"#aa6644", glow:"#884422",
+    x:47, y:1, z:-19, size:0.9,
+    desc:"A lawless free-port carved directly into a massive asteroid. Originally a Hutt mining colony, refugees and outlaws transformed it into a chaotic melting pot with no government and every vice available.",
+    ingame:"Level-70 hub world (Onslaught, Game Update 6.0). Vendor hub, cantina, and story crossroads for the Onslaught expansion.",
+    climate:"Artificial (life support)", terrain:"Asteroid interior tunnels and chambers",
+    pop:"~2 million (diverse species)", dlc:"Onslaught"
+  },
+  {
+    name:"Elom", wiki:"Elom", region:"Outer Rim", faction:"Empire",
+    color:"#cc3344", glow:"#aa1122",
+    x:33, y:-1, z:8, size:1.0,
+    desc:"A desolate world with extensive cave systems and a harsh surface. Known as the site of a major battle during the Legacy of the Sith expansion as the Empire seeks to rebuild its power.",
+    ingame:"Level-80 planet (Legacy of the Sith, Game Update 7.0). Features the Ruins of Nul and Darth Malgus's renewed campaign.",
+    climate:"Cold, arid", terrain:"Caves, rocky canyons, ruins",
+    pop:"Elomin species", dlc:"Legacy of the Sith"
+  },
+];
+
+// ═══════════════════════════════════════════════════════════════════
+// THREE.JS INIT
+// ═══════════════════════════════════════════════════════════════════
+const canvas = document.getElementById('gc');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x00000a, 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1200);
+camera.position.set(0, 90, 65);
+camera.lookAt(0, 0, 0);
+
+// ── Glow sprite texture ──
+function makeGlowTex() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const cx = c.getContext('2d');
+  const g = cx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0,   'rgba(255,255,255,1)');
+  g.addColorStop(0.15,'rgba(255,255,255,0.8)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.2)');
+  g.addColorStop(1,   'rgba(255,255,255,0)');
+  cx.fillStyle = g;
+  cx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+const glowTex = makeGlowTex();
+
+// ── Galaxy particles ──
+function buildGalaxy() {
+  const N = 180000;
+  const pos = new Float32Array(N * 3);
+  const col = new Float32Array(N * 3);
+  const c0 = new THREE.Color('#4466ff');
+  const c1 = new THREE.Color('#110033');
+  const c2 = new THREE.Color('#ff8844');
+
+  for (let i = 0; i < N; i++) {
+    const arm = i % 3;
+    const t = Math.pow(Math.random(), 0.6);
+    const r = 3 + t * 88;
+    const spin = r * 0.22;
+    const base = (arm / 3) * Math.PI * 2;
+    const spread = (1 / (r * 0.08 + 1));
+    const rx = (Math.random() - 0.5) * spread * 6;
+    const ry = (Math.random() - 0.5) * spread * 1.2;
+    const rz = (Math.random() - 0.5) * spread * 6;
+
+    pos[i * 3]     = Math.cos(base + spin) * r + rx;
+    pos[i * 3 + 1] = ry;
+    pos[i * 3 + 2] = Math.sin(base + spin) * r + rz;
+
+    const mc = c0.clone().lerp(c1, t);
+    if (Math.random() < 0.12) mc.lerp(c2, Math.random() * 0.4);
+    col[i * 3]     = Math.min(1, mc.r + (Math.random() - 0.5) * 0.15);
+    col[i * 3 + 1] = Math.min(1, mc.g + (Math.random() - 0.5) * 0.1);
+    col[i * 3 + 2] = Math.min(1, mc.b + (Math.random() - 0.5) * 0.15);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color',    new THREE.BufferAttribute(col, 3));
+
+  return new THREE.Points(geo, new THREE.PointsMaterial({
+    size: 0.13, vertexColors: true,
+    transparent: true, opacity: 0.9,
+    blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+  }));
+}
+
+// ── Starfield ──
+function buildStars() {
+  const N = 12000;
+  const pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const th = Math.random() * Math.PI * 2;
+    const ph = Math.acos(2 * Math.random() - 1);
+    const r  = 250 + Math.random() * 400;
+    pos[i*3]   = r * Math.sin(ph) * Math.cos(th);
+    pos[i*3+1] = r * Math.sin(ph) * Math.sin(th);
+    pos[i*3+2] = r * Math.cos(ph);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  return new THREE.Points(geo, new THREE.PointsMaterial({
+    size: 0.35, color: 0xffffff,
+    transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+}
+
+const galaxyPts = buildGalaxy();
+const starPts   = buildStars();
+scene.add(galaxyPts, starPts);
+
+// ── Planet meshes ──
+const planetMeshes = [];
+const glowSprites  = [];
+const planetGroup  = new THREE.Group();
+scene.add(planetGroup);
+
+PLANETS.forEach(p => {
+  // Core sphere
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(p.size * 0.28, 18, 12),
+    new THREE.MeshBasicMaterial({ color: p.color })
+  );
+  mesh.position.set(p.x, p.y, p.z);
+  mesh.userData.planet = p;
+  planetMeshes.push(mesh);
+  planetGroup.add(mesh);
+
+  // Glow halo
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, color: p.glow,
+    transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  spr.position.set(p.x, p.y, p.z);
+  spr.scale.setScalar(p.size * 1.6);
+  spr.userData.planet = p;
+  glowSprites.push(spr);
+  planetGroup.add(spr);
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// ORBIT CAMERA CONTROLS
+// ═══════════════════════════════════════════════════════════════════
+let drag = false, lx = 0, ly = 0;
+let sTheta = 0.3, sPhi = 0.9, sR = 130;
+let tTheta = sTheta, tPhi = sPhi, tR = sR;
+let lookX = 0, lookZ = 0, tLX = 0, tLZ = 0;
+
+canvas.addEventListener('mousedown', e => { drag = true; lx = e.clientX; ly = e.clientY; });
+window.addEventListener('mouseup',   () => { drag = false; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  tTheta -= (e.clientX - lx) * 0.007;
+  tPhi    = Math.max(0.08, Math.min(1.45, tPhi + (e.clientY - ly) * 0.005));
+  lx = e.clientX; ly = e.clientY;
+});
+canvas.addEventListener('wheel', e => {
+  tR = Math.max(18, Math.min(280, tR + e.deltaY * 0.08));
+}, { passive: true });
+canvas.addEventListener('dblclick', () => {
+  if (hoveredPlanet) {
+    tLX = hoveredPlanet.x; tLZ = hoveredPlanet.z; tR = 28;
+  } else {
+    tLX = 0; tLZ = 0; tR = 130;
+  }
+});
+
+// Touch support
+let tc = null, pinchD0 = 0, pinchR0 = 0;
+canvas.addEventListener('touchstart', e => {
+  if (e.touches.length === 1) { tc = e.touches[0]; lx = tc.clientX; ly = tc.clientY; drag = true; }
+  if (e.touches.length === 2) {
+    drag = false;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    pinchD0 = Math.sqrt(dx*dx + dy*dy); pinchR0 = tR;
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length === 1 && drag) {
+    tTheta -= (e.touches[0].clientX - lx) * 0.008;
+    tPhi = Math.max(0.08, Math.min(1.45, tPhi + (e.touches[0].clientY - ly) * 0.006));
+    lx = e.touches[0].clientX; ly = e.touches[0].clientY;
+  }
+  if (e.touches.length === 2) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const d  = Math.sqrt(dx*dx + dy*dy);
+    tR = Math.max(18, Math.min(280, pinchR0 * (pinchD0 / d)));
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchend', () => { drag = false; }, { passive: false });
+
+// ═══════════════════════════════════════════════════════════════════
+// RAYCASTING & HOVER
+// ═══════════════════════════════════════════════════════════════════
+const ray = new THREE.Raycaster();
+ray.params.Mesh.threshold = 0.5;
+const mouse2D = new THREE.Vector2();
+let hoveredPlanet = null, selectedPlanet = null;
+
+const tooltip  = document.getElementById('tooltip');
+const ttName   = document.getElementById('tooltip-name');
+const ttSub    = document.getElementById('tooltip-sub');
+
+window.addEventListener('mousemove', e => {
+  mouse2D.x =  (e.clientX / window.innerWidth)  * 2 - 1;
+  mouse2D.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  ray.setFromCamera(mouse2D, camera);
+  const hits = ray.intersectObjects(planetMeshes);
+
+  if (hits.length) {
+    const p = hits[0].object.userData.planet;
+    if (hoveredPlanet !== p) {
+      if (hoveredPlanet) planetMeshes.find(m => m.userData.planet === hoveredPlanet)?.scale.setScalar(1);
+      hoveredPlanet = p;
+      hits[0].object.scale.setScalar(1.5);
+    }
+    canvas.style.cursor = 'pointer';
+    ttName.textContent = p.name;
+    ttSub.textContent  = p.region + ' · ' + p.faction;
+    tooltip.style.left = e.clientX + 'px';
+    tooltip.style.top  = (e.clientY - 18) + 'px';
+    tooltip.classList.add('show');
+  } else {
+    if (hoveredPlanet) {
+      planetMeshes.find(m => m.userData.planet === hoveredPlanet)?.scale.setScalar(1);
+      hoveredPlanet = null;
+    }
+    canvas.style.cursor = drag ? 'grabbing' : 'grab';
+    tooltip.classList.remove('show');
+  }
+});
+
+canvas.addEventListener('click', () => {
+  if (hoveredPlanet) openPanel(hoveredPlanet);
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// LABELS
+// ═══════════════════════════════════════════════════════════════════
+const labelsEl  = document.getElementById('labels-container');
+const labelMap  = {};
+
+PLANETS.forEach(p => {
+  const el = document.createElement('div');
+  el.className = 'planet-label';
+  el.textContent = p.name;
+  el.style.color = p.color;
+  labelsEl.appendChild(el);
+  labelMap[p.name] = el;
+});
+
+const v3tmp = new THREE.Vector3();
+function updateLabels() {
+  const W = window.innerWidth, H = window.innerHeight;
+  const panelW = document.getElementById('info-panel').classList.contains('open') ? 360 : 0;
+  PLANETS.forEach(p => {
+    const el = labelMap[p.name];
+    if (!el || el.style.display === 'none') return;
+    v3tmp.set(p.x, p.y, p.z).project(camera);
+    const sx = (v3tmp.x * 0.5 + 0.5) * W;
+    const sy = (-v3tmp.y * 0.5 + 0.5) * H;
+    if (v3tmp.z > 1 || sx < 230 || sx > W - panelW - 8 || sy < 80 || sy > H - 8) {
+      el.style.opacity = '0';
+    } else {
+      el.style.left = sx + 'px';
+      el.style.top  = (sy - p.size * 9 - 4) + 'px';
+      el.style.opacity = (p === selectedPlanet || p === hoveredPlanet) ? '1' : '0.55';
+      el.style.fontWeight = p === selectedPlanet ? '700' : '400';
+      el.style.fontSize = p.size > 1.4 ? '11px' : '9px';
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// SIDEBAR
+// ═══════════════════════════════════════════════════════════════════
+const listEl   = document.getElementById('planet-list');
+const countEl  = document.getElementById('planet-count');
+
+function buildSidebar() {
+  listEl.innerHTML = '';
+  const regions = {};
+  PLANETS.forEach(p => { (regions[p.region] = regions[p.region] || []).push(p); });
+  const regionOrder = ['Deep Core','Core Worlds','Inner Rim','Mid Rim','Outer Rim','Sith Space','Hutt Space','Wild Space'];
+  const keys = [...new Set([...regionOrder, ...Object.keys(regions)])].filter(k => regions[k]);
+
+  keys.forEach(region => {
+    const grp = document.createElement('div');
+    grp.className = 'sidebar-group';
+    const hdr = document.createElement('div');
+    hdr.className = 'sidebar-region-header';
+    hdr.textContent = region;
+    grp.appendChild(hdr);
+
+    regions[region].forEach(p => {
+      const row = document.createElement('div');
+      row.className = 'planet-list-item';
+      row.dataset.pname = p.name;
+      row.innerHTML = `
+        <div class="pli-dot" style="background:${p.color}"></div>
+        <span class="pli-name">${p.name}</span>
+        <span class="pli-faction">${p.faction}</span>
+      `;
+      row.addEventListener('click', () => {
+        openPanel(p);
+        tLX = p.x; tLZ = p.z; tR = 32;
+      });
+      grp.appendChild(row);
+    });
+    listEl.appendChild(grp);
+  });
+  countEl.innerHTML = `${PLANETS.length} <span>worlds</span>`;
+}
+buildSidebar();
+
+// ═══════════════════════════════════════════════════════════════════
+// FILTER & SEARCH
+// ═══════════════════════════════════════════════════════════════════
+let activeFilter = 'All', searchQ = '';
+
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeFilter = btn.dataset.f;
+    applyFilter();
+  });
+});
+
+document.getElementById('search-bar').addEventListener('input', e => {
+  searchQ = e.target.value.toLowerCase().trim();
+  applyFilter();
+});
+
+function applyFilter() {
+  let vis = 0;
+  PLANETS.forEach((p, i) => {
+    const fMatch = activeFilter === 'All' || p.faction === activeFilter;
+    const sMatch = !searchQ || p.name.toLowerCase().includes(searchQ)
+                             || p.region.toLowerCase().includes(searchQ)
+                             || p.desc.toLowerCase().includes(searchQ)
+                             || p.faction.toLowerCase().includes(searchQ);
+    const show = fMatch && sMatch;
+
+    planetMeshes[i].visible = show;
+    glowSprites[i].visible  = show;
+    const lel = labelMap[p.name];
+    if (lel) lel.style.display = show ? '' : 'none';
+    const row = listEl.querySelector(`[data-pname="${p.name}"]`);
+    if (row) row.classList.toggle('filtered', !show);
+    if (show) vis++;
+  });
+  countEl.innerHTML = `${vis} <span>worlds</span>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// INFO PANEL
+// ═══════════════════════════════════════════════════════════════════
+const panel     = document.getElementById('info-panel');
+const wikiText  = document.getElementById('wiki-text');
+const wikiLink  = document.getElementById('wiki-link');
+const wikiCache = {};
+
+async function fetchWiki(slug) {
+  if (wikiCache[slug] !== undefined) return wikiCache[slug];
+  try {
+    const url = `https://starwars.fandom.com/api.php?action=query&prop=extracts&exintro=true&titles=${encodeURIComponent(slug)}&format=json&origin=*&exchars=900`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    const page = Object.values(data.query.pages)[0];
+    if (page.missing) { wikiCache[slug] = null; return null; }
+    const txt  = (page.extract || '').replace(/<[^>]+>/g, '').replace(/\n+/g, ' ').trim();
+    wikiCache[slug] = { txt, title: page.title };
+    return wikiCache[slug];
+  } catch { wikiCache[slug] = null; return null; }
+}
+
+function factionClass(f) {
+  return 'tag-' + f.toLowerCase().replace(/\s+/g, '-');
+}
+
+function openPanel(p) {
+  selectedPlanet = p;
+
+  // Update sidebar highlights
+  document.querySelectorAll('.planet-list-item').forEach(r =>
+    r.classList.toggle('selected', r.dataset.pname === p.name)
+  );
+
+  // Visual header
+  const sphere = document.getElementById('panel-sphere');
+  sphere.style.background = `radial-gradient(circle at 30% 30%, ${lighten(p.color, 0.3)}, ${p.color} 55%, ${darken(p.color, 0.5)} 100%)`;
+  sphere.style.setProperty('--planet-glow', p.glow);
+
+  document.getElementById('panel-name').textContent = p.name;
+
+  const meta = document.getElementById('panel-meta');
+  meta.innerHTML = `
+    <span class="panel-tag ${factionClass(p.faction)}">${p.faction}</span>
+    <span class="panel-tag tag-region">${p.region}</span>
+    <span class="panel-tag tag-expansion">${p.dlc}</span>
+  `;
+
+  document.getElementById('panel-description').textContent = p.desc;
+  document.getElementById('panel-ingame').textContent = p.ingame;
+
+  document.getElementById('panel-details').innerHTML = `
+    <span class="dg-key">Climate</span>    <span class="dg-val">${p.climate || '—'}</span>
+    <span class="dg-key">Terrain</span>    <span class="dg-val">${p.terrain || '—'}</span>
+    <span class="dg-key">Population</span> <span class="dg-val">${p.pop || '—'}</span>
+    <span class="dg-key">Expansion</span>  <span class="dg-val">${p.dlc}</span>
+  `;
+
+  wikiText.textContent = 'Fetching from Wookieepedia…';
+  wikiText.className   = 'loading';
+  wikiLink.style.display = 'none';
+
+  panel.classList.add('open');
+  panel.scrollTop = 0;
+
+  fetchWiki(p.wiki).then(data => {
+    if (data && data.txt) {
+      wikiText.textContent = data.txt;
+      wikiText.className   = '';
+      wikiLink.href        = `https://starwars.fandom.com/wiki/${encodeURIComponent(p.wiki)}`;
+      wikiLink.style.display = 'inline-block';
+    } else {
+      wikiText.textContent = 'No Wookieepedia entry found for this location.';
+      wikiText.className   = '';
+    }
+  });
+}
+
+document.getElementById('close-btn').addEventListener('click', () => {
+  panel.classList.remove('open');
+  selectedPlanet = null;
+  document.querySelectorAll('.planet-list-item').forEach(r => r.classList.remove('selected'));
+});
+
+// ── Color helpers ──
+function hexToRgb(hex) {
+  const r = parseInt(hex.slice(1,3),16), g = parseInt(hex.slice(3,5),16), b = parseInt(hex.slice(5,7),16);
+  return [r,g,b];
+}
+function lighten(hex, amt) {
+  const [r,g,b] = hexToRgb(hex);
+  return `rgb(${Math.min(255,r+Math.round(255*amt))},${Math.min(255,g+Math.round(255*amt))},${Math.min(255,b+Math.round(255*amt))})`;
+}
+function darken(hex, amt) {
+  const [r,g,b] = hexToRgb(hex);
+  return `rgb(${Math.max(0,r-Math.round(255*amt))},${Math.max(0,g-Math.round(255*amt))},${Math.max(0,b-Math.round(255*amt))})`;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// ANIMATION LOOP
+// ═══════════════════════════════════════════════════════════════════
+const clock = new THREE.Clock();
+
+function tick() {
+  requestAnimationFrame(tick);
+  const t = clock.getElapsedTime();
+
+  // Ease camera
+  sTheta += (tTheta - sTheta) * 0.07;
+  sPhi   += (tPhi   - sPhi)   * 0.07;
+  sR     += (tR     - sR)     * 0.07;
+  lookX  += (tLX    - lookX)  * 0.06;
+  lookZ  += (tLZ    - lookZ)  * 0.06;
+
+  camera.position.x = lookX + Math.sin(sTheta) * Math.sin(sPhi) * sR;
+  camera.position.y = Math.cos(sPhi) * sR;
+  camera.position.z = lookZ + Math.cos(sTheta) * Math.sin(sPhi) * sR;
+  camera.lookAt(lookX, 0, lookZ);
+
+  // Slow galaxy rotation
+  galaxyPts.rotation.y = t * 0.01;
+
+  // Glow pulse
+  glowSprites.forEach((spr, i) => {
+    const p   = PLANETS[i];
+    const sel = p === selectedPlanet;
+    const hov = p === hoveredPlanet;
+    const pulse = Math.sin(t * 2.5 + i) * 0.15;
+    spr.material.opacity = sel ? 0.85 + pulse * 0.2
+                          : hov ? 0.75
+                          : 0.45 + pulse * 0.08;
+    const base = p.size * 1.6;
+    spr.scale.setScalar(sel ? base + 0.5 + Math.sin(t * 3) * 0.2
+                       : hov ? base + 0.3
+                       : base);
+  });
+
+  updateLabels();
+  renderer.render(scene, camera);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// RESIZE
+// ═══════════════════════════════════════════════════════════════════
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// BOOT
+// ═══════════════════════════════════════════════════════════════════
+(function boot() {
+  const bar = document.getElementById('loading-bar');
+  const loading = document.getElementById('loading');
+  let pct = 0;
+  const iv = setInterval(() => {
+    pct += Math.random() * 18 + 8;
+    bar.style.width = Math.min(pct, 95) + '%';
+    if (pct >= 95) {
+      clearInterval(iv);
+      bar.style.width = '100%';
+      setTimeout(() => {
+        loading.classList.add('fade-out');
+        setTimeout(() => loading.remove(), 700);
+      }, 400);
+    }
+  }, 120);
+})();
+
+tick();
+</script>
+</body>
+</html>
